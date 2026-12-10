@@ -1,0 +1,54 @@
+# Start everything:   docker compose up --build
+# Values like ${DB_USER} come from the .env file (copy it from .env.example).
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "${DB_PORT:-5432}:5432"   # lets the tests on your machine reach the database
+    volumes:
+      # Files in /docker-entrypoint-initdb.d run in alphabetical order, once,
+      # the first time the database is created.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+      - ./db/queries.sql:/sql/queries.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      DB_HOST: db          # the database service's name on the compose network
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      CORS_ORIGINS: http://localhost:3000   # the frontend may call the API
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy   # wait until Postgres accepts connections
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # The browser on your machine calls the API, so this is localhost, not "api".
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy   # uses the HEALTHCHECK in the API's Dockerfile
+
+volumes:
+  pgdata:
